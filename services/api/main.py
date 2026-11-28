@@ -24,6 +24,7 @@ from services.api.db.session import create_tables
 from services.api.routes import (
     auth,
     health,
+    mri,
     predictions,
     reminders,
     reports,
@@ -107,6 +108,7 @@ for router in (
     worklist.router,
     reminders.router,
     health.router,
+    mri.router,
 ):
     app.include_router(router, prefix=settings.api_prefix)
 app.include_router(websocket.router)

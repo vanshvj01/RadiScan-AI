@@ -308,6 +308,36 @@ export interface Reminder {
   created_at: string;
 }
 
+export interface MRIFrame {
+  index: number;
+  t: number;
+  p_tumour: number;
+  top_class: string;
+  probs: Record<string, number>;
+  std_top: number;
+  mutual_information: number;
+}
+
+export interface MRIStudy {
+  decision: 'reported' | 'deferred';
+  label: string | null;
+  label_display: string;
+  tumour_score: number;
+  type_probabilities: Record<string, number>;
+  type_agreement: number;
+  deferral_reasons: string[];
+  key_frame: number;
+  key_frame_time: number;
+  frames: MRIFrame[];
+  n_frames: number;
+  disclaimer: string;
+  source: { source: string; fps?: number; decoded_frames?: number; slices?: number };
+  thumbnails: string[];
+  key_frame_png: string;
+  key_frame_gradcam_png: string;
+  gradcam_class: string;
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -486,6 +516,14 @@ export const api = {
       method: 'POST',
       body: form,
     });
+  },
+
+  mriStatus: () => request<{ installed: boolean; classes: string[] }>('/mri/status'),
+
+  mriAnalyze(file: File) {
+    const form = new FormData();
+    form.append('file', file);
+    return request<MRIStudy>('/mri/analyze', { method: 'POST', body: form });
   },
 
   status: (scanId: number) =>

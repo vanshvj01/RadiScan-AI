@@ -6,6 +6,7 @@ import { AuthGate, useMe } from '@/components/AuthGate';
 import { ComparePanel } from '@/components/ComparePanel';
 import { DoctorReportPanel } from '@/components/DoctorReportPanel';
 import { HeatmapViewer } from '@/components/HeatmapViewer';
+import { MRIPlayer } from '@/components/MRIPlayer';
 import { PatientHistoryPanel } from '@/components/PatientHistoryPanel';
 import { PatientReportPanel } from '@/components/PatientReportPanel';
 import { PatientsPanel } from '@/components/PatientsPanel';
@@ -45,6 +46,7 @@ function Dashboard() {
   const [offline, setOffline] = useState(false);
   // Bumped after anything that changes the worklist, stats or reminders.
   const [changes, setChanges] = useState(0);
+  const [modality, setModality] = useState<'xray' | 'mri'>('xray');
   const changed = useCallback(() => setChanges((n) => n + 1), []);
 
   const checkHealth = useCallback(() => {
@@ -125,6 +127,28 @@ function Dashboard() {
         </div>
       )}
 
+      <div className="flex gap-2" role="tablist" aria-label="Modality">
+        {(
+          [
+            ['xray', 'Chest X-ray'],
+            ['mri', 'Brain MRI (CD / video)'],
+          ] as const
+        ).map(([k, label]) => (
+          <button
+            key={k}
+            role="tab"
+            aria-selected={modality === k}
+            className={`btn ${modality === k ? 'btn-primary' : 'btn-ghost'}`}
+            onClick={() => setModality(k)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {modality === 'mri' ? (
+        <MRIPlayer />
+      ) : (
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[380px_1fr]">
         <div className="space-y-6">
           {doctor && (
@@ -267,6 +291,7 @@ function Dashboard() {
           )}
         </div>
       </div>
+      )}
     </main>
   );
 }

@@ -100,6 +100,7 @@ def client(tmp_path, monkeypatch):
     # untrained-demo path. Without this, a real checkpoint left in the default
     # location by scripts/demo.py silently changes what is under test.
     monkeypatch.setenv("CHECKPOINT_PATH", str(tmp_path / "no-such-checkpoint.pth"))
+    monkeypatch.setenv("MRI_CHECKPOINT_PATH", str(tmp_path / "no-such-mri.pth"))
     monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
     monkeypatch.setenv("HEATMAP_DIR", str(tmp_path / "heatmaps"))
     monkeypatch.setenv("CELERY_EAGER", "true")
@@ -120,6 +121,7 @@ def client(tmp_path, monkeypatch):
     from services.api.db import session as session_mod
     from services.api.routes import auth as auth_mod
     from services.api.routes import health as health_mod
+    from services.api.routes import mri as mri_mod
     from services.api.routes import predictions as pred_mod
     from services.api.routes import reminders as reminders_mod
     from services.api.routes import reports as reports_mod
@@ -138,6 +140,7 @@ def client(tmp_path, monkeypatch):
         worklist_mod,
         reminders_mod,
         health_mod,
+        mri_mod,
         main_mod,
     ):
         importlib.reload(mod)

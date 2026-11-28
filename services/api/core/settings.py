@@ -59,6 +59,8 @@ class Settings(BaseSettings):
     mc_dropout_samples: int = 20
     allow_untrained: bool = False
     heatmap_top_k: int = 3
+    mri_checkpoint_path: Path = REPO_ROOT / "models" / "checkpoints" / "mri_model.pth"
+    mri_max_upload_mb: int = 500  # MRI CDs and videos are larger than a single radiograph
 
     def resolved_secret(self) -> str:
         if self.secret_key:
