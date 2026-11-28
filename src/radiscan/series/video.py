@@ -1,6 +1,6 @@
-"""MRI "CD player": frames from a video or a DICOM series -> study-level result.
+"""The "CD player": frames from a video or a DICOM series -> study-level result.
 
-Patients often receive their MRI on a CD/DVD holding a DICOM series and a
+Patients often receive their CT or MRI on a CD/DVD holding a DICOM series and a
 viewer; a screen recording or phone video of the series being scrolled is also
 common. ``load_frames`` accepts either:
 
@@ -10,10 +10,10 @@ common. ``load_frames`` accepts either:
 
 Each kept frame is classified with MC Dropout. The study-level decision uses the
 frames that look most abnormal, because a tumour is visible on a minority of
-slices: ``p_tumour(frame) = 1 - p(notumor)``, the study tumour score is the mean
-over the top-k frames, the tumour type is the argmax of the summed tumour-class
+slices: ``p_abnormal(frame) = 1 - p(normal)``, the study abnormality score is the mean
+over the top-k frames, the finding is the argmax of the summed abnormal-class
 probabilities over those frames, and the study is deferred when the score lies
-in an indeterminate band, when the top frames disagree on the type, or when the
+in an indeterminate band, when the top frames disagree on the finding, or when the
 key frame's MC spread exceeds the validation-selected tolerance.
 """
 
@@ -28,9 +28,8 @@ import cv2
 import numpy as np
 import torch
 
-from radiscan.mri import MRI_CLASSES, MRI_DISPLAY
-from radiscan.mri.data import dhash, preprocess, to_tensor
-from radiscan.mri.model import mc_predict
+from radiscan.series.data import dhash, preprocess, to_tensor
+from radiscan.series.model import mc_predict
 
 VIDEO_EXT = {".mp4", ".avi", ".mov", ".webm", ".mkv", ".m4v", ".mpg", ".mpeg"}
 IMG_EXT = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
@@ -134,14 +133,14 @@ def load_frames(source: str | Path | bytes, filename: str | None = None, every_s
     return _series_frames([(name, data)])  # a single DICOM or image
 
 
-def select_frames(frames, min_brain_frac: float = 0.08, dedup_bits: int = 3, max_keep: int = 160):
+def select_frames(frames, min_body_frac: float = 0.08, dedup_bits: int = 3, max_keep: int = 160):
     """Drop blank/menu frames and near-duplicates (a paused video repeats frames)."""
     kept, last = [], None
     for t, g in frames:
         if g.ndim != 2 or g.size == 0:
             continue
         _, th = cv2.threshold(cv2.GaussianBlur(g, (5, 5), 0), 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        if (th > 0).mean() < min_brain_frac or g.std() < 8:
+        if (th > 0).mean() < min_body_frac or g.std() < 8:
             continue
         h = dhash(cv2.resize(g, (256, 256)))
         if last is not None and _hamming(h, last) <= dedup_bits:
@@ -159,7 +158,7 @@ def analyse_study(model, frames, device="cpu", n_samples: int = 20, top_k: int =
                   band: tuple[float, float] = (0.35, 0.65), batch: int = 32, size: int = 256) -> dict:
     """Per-frame MC predictions and the aggregated study-level decision."""
     if not frames:
-        raise ValueError("no usable MRI frames found (blank, menu or unreadable input)")
+        raise ValueError("no usable frames found (blank, menu or unreadable input)")
     proc = [preprocess(g, size) for _, g in frames]
     means, stds, mis = [], [], []
     for i in range(0, len(proc), batch):
@@ -168,7 +167,8 @@ def analyse_study(model, frames, device="cpu", n_samples: int = 20, top_k: int =
         means.append(r["mean"]), stds.append(r["std"]), mis.append(r["mutual_information"])
     mu, sd, mi = np.concatenate(means), np.concatenate(stds), np.concatenate(mis)
     classes = list(model.classes)
-    nt = classes.index("notumor")
+    nt = classes.index(model.normal_class)
+    disp = model.display
     tumour_idx = [i for i in range(len(classes)) if i != nt]
     p_t = 1.0 - mu[:, nt]
     k = min(top_k, len(frames))
@@ -182,32 +182,35 @@ def analyse_study(model, frames, device="cpu", n_samples: int = 20, top_k: int =
     key_sd = float(sd[key, int(mu[key].argmax())])
     reasons = []
     if band[0] <= score <= band[1]:
-        reasons.append(f"tumour score {score:.2f} lies in the indeterminate band {band[0]:.2f}-{band[1]:.2f}")
+        reasons.append(f"abnormality score {score:.2f} lies in the indeterminate band {band[0]:.2f}-{band[1]:.2f}")
     if score > band[1] and agree < 0.6:
-        reasons.append(f"top frames disagree on tumour type ({agree:.0%} agreement)")
+        reasons.append(f"top frames disagree on the finding ({agree:.0%} agreement)")
     if tau is not None and np.isfinite(tau) and key_sd >= tau:
         reasons.append(f"MC spread on the key frame {key_sd:.3f} exceeds tolerance {tau:.3f}")
     if score > band[1]:
         label = t_type
     elif score < band[0]:
-        label = "notumor"
+        label = model.normal_class
     else:
         label = None
     return {
         "decision": "deferred" if reasons else "reported",
         "label": label,
-        "label_display": MRI_DISPLAY.get(label, "Indeterminate") if label else "Indeterminate",
-        "tumour_score": score,
+        "label_display": disp.get(label, label) if label else "Indeterminate",
+        "abnormal_score": score,
+        "modality": model.title,
+        "normal_class": model.normal_class,
+        "display": disp,
         "type_probabilities": {classes[i]: float(type_mass[j] / max(type_mass.sum(), 1e-8)) for j, i in enumerate(tumour_idx)},
         "type_agreement": agree,
         "deferral_reasons": reasons,
         "key_frame": key,
         "key_frame_time": float(frames[key][0]),
         "frames": [
-            {"index": i, "t": float(frames[i][0]), "p_tumour": float(p_t[i]), "top_class": classes[int(mu[i].argmax())],
+            {"index": i, "t": float(frames[i][0]), "p_abnormal": float(p_t[i]), "top_class": classes[int(mu[i].argmax())],
              "probs": {c: float(mu[i, j]) for j, c in enumerate(classes)}, "std_top": float(sd[i, int(mu[i].argmax())]), "mutual_information": float(mi[i])}
             for i in range(len(frames))
         ],
         "n_frames": len(frames),
-        "disclaimer": "Research prototype trained on 2-D slices of a public dataset; not a medical device. All outputs require review by a radiologist.",
+        "disclaimer": "Research prototype trained on 2-D slices of a small public dataset; not a medical device. All outputs require review by a radiologist.",
     }

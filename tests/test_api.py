@@ -212,39 +212,40 @@ def test_results_before_completion_is_425(client, auth, monkeypatch):
     assert client.get(f"{PREFIX}/predict/results/{scan_id}", headers=auth).status_code == 425
 
 
-# --- MRI CD player ------------------------------------------------------------
-def test_mri_without_model_is_503(client, auth):
-    assert client.get(f"{PREFIX}/mri/status").json()["installed"] is False
-    r = client.post(f"{PREFIX}/mri/analyze", headers=auth, files={"file": ("s.mp4", b"x", "video/mp4")})
+# --- CD player (chest CT) ---------------------------------------------------
+def test_cd_without_model_is_503(client, auth):
+    assert client.get(f"{PREFIX}/cd/status").json()["installed"] is False
+    r = client.post(f"{PREFIX}/cd/analyze", headers=auth, files={"file": ("s.mp4", b"x", "video/mp4")})
     assert r.status_code == 503
 
 
-def test_mri_video_end_to_end(client, auth, tmp_path, monkeypatch):
+def test_cd_video_end_to_end(client, auth, tmp_path, monkeypatch):
     import cv2
     import torch
 
-    from radiscan.mri.model import MRINet
+    from radiscan.series.model import SliceNet
     from services.api.core import settings as settings_mod
-    from services.api.routes import mri as mri_mod
+    from services.api.routes import cdplayer as cd_mod
 
-    ck = tmp_path / "mri.pth"
+    ck = tmp_path / "ct.pth"
     torch.manual_seed(0)
-    MRINet(pretrained=False).save(ck, epoch=1, size=64)
-    monkeypatch.setenv("MRI_CHECKPOINT_PATH", str(ck))
+    SliceNet(pretrained=False).save(ck, epoch=1, size=64)
+    monkeypatch.setenv("CD_CHECKPOINT_PATH", str(ck))
     settings_mod.get_settings.cache_clear()
-    mri_mod._model = None
+    cd_mod._model = None
 
     vp = tmp_path / "series.mp4"
     vw = cv2.VideoWriter(str(vp), cv2.VideoWriter_fourcc(*"mp4v"), 8, (160, 160))
     for i in range(12):
         img = np.zeros((160, 160), np.uint8)
-        cv2.ellipse(img, (80, 80), (55, 65), 0, 0, 360, 110, -1)
+        cv2.ellipse(img, (80, 80), (65, 50), 0, 0, 360, 110, -1)
         cv2.circle(img, (50 + 5 * i, 80), 10, 230, -1)
         vw.write(cv2.cvtColor(img, cv2.COLOR_GRAY2BGR))
     vw.release()
-    r = client.post(f"{PREFIX}/mri/analyze", headers=auth, files={"file": ("series.mp4", vp.read_bytes(), "video/mp4")})
+    r = client.post(f"{PREFIX}/cd/analyze", headers=auth, files={"file": ("series.mp4", vp.read_bytes(), "video/mp4")})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["n_frames"] == len(body["frames"]) == len(body["thumbnails"]) > 0
+    assert body["modality"] == "Chest CT" and body["normal_class"] == "normal"
     assert body["decision"] in ("reported", "deferred") and body["key_frame_gradcam_png"]
-    assert client.post(f"{PREFIX}/mri/analyze", files={"file": ("s.mp4", b"x")}).status_code == 401
+    assert client.post(f"{PREFIX}/cd/analyze", files={"file": ("s.mp4", b"x")}).status_code == 401

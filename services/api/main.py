@@ -23,8 +23,8 @@ from services.api.core.settings import get_settings
 from services.api.db.session import create_tables
 from services.api.routes import (
     auth,
+    cdplayer,
     health,
-    mri,
     predictions,
     reminders,
     reports,
@@ -108,7 +108,7 @@ for router in (
     worklist.router,
     reminders.router,
     health.router,
-    mri.router,
+    cdplayer.router,
 ):
     app.include_router(router, prefix=settings.api_prefix)
 app.include_router(websocket.router)

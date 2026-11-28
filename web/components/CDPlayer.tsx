@@ -2,33 +2,26 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { api, friendlyError, type MRIStudy } from '@/lib/api';
-
-const NAMES: Record<string, string> = {
-  glioma: 'Glioma',
-  meningioma: 'Meningioma',
-  notumor: 'No tumour',
-  pituitary: 'Pituitary tumour',
-};
+import { api, friendlyError, type CDStudy } from '@/lib/api';
 const VIDEO = /\.(mp4|avi|mov|webm|mkv|m4v|mpe?g)$/i;
 
-/** Colour for a tumour probability: green (low) -> amber -> red (high). */
+/** Colour for an abnormality probability: green (low) -> amber -> red (high). */
 function heat(p: number) {
   const h = Math.round(120 * (1 - Math.min(Math.max(p, 0), 1)));
   return `hsl(${h} 75% 45%)`;
 }
 
 /**
- * MRI "CD player": upload a video of a scrolled MRI series or a zip of the DICOM
- * files from a patient CD, play it, and see the per-frame tumour probability as
- * a strip under the player. Clicking the strip seeks to that frame.
+ * CD player: upload a video of a scrolled chest CT series or a zip of the DICOM
+ * files from a patient CD, play it, and see the per-frame abnormality probability
+ * as a strip under the player. Clicking the strip seeks to that frame.
  */
-export function MRIPlayer() {
+export function CDPlayer() {
   const [installed, setInstalled] = useState<boolean | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [study, setStudy] = useState<MRIStudy | null>(null);
+  const [study, setStudy] = useState<CDStudy | null>(null);
   const [current, setCurrent] = useState(0);
   const [showCam, setShowCam] = useState(true);
   const [playing, setPlaying] = useState(false);
@@ -38,7 +31,7 @@ export function MRIPlayer() {
   useEffect(() => () => { if (videoUrl) URL.revokeObjectURL(videoUrl); }, [videoUrl]);
 
   useEffect(() => {
-    api.mriStatus().then((s) => setInstalled(s.installed)).catch(() => setInstalled(null));
+    api.cdStatus().then((s) => setInstalled(s.installed)).catch(() => setInstalled(null));
   }, []);
 
   // slide-show playback for DICOM series (videos use the native player)
@@ -67,7 +60,7 @@ export function MRIPlayer() {
     setError(null);
     setStudy(null);
     try {
-      const s = await api.mriAnalyze(file);
+      const s = await api.cdAnalyze(file);
       setStudy(s);
       seek(s.key_frame);
     } catch (e) {
@@ -78,20 +71,21 @@ export function MRIPlayer() {
   }
 
   const fr = study?.frames[current];
+  const name = (k: string) => study?.display?.[k] ?? k;
 
   return (
     <div className="space-y-6">
       <div className="card space-y-3">
-        <h2 className="text-sm font-semibold">MRI CD player (brain)</h2>
+        <h2 className="text-sm font-semibold">CD player — chest CT</h2>
         <p className="text-xs text-slate-500">
-          Upload a video of the MRI series being scrolled (mp4, mov, webm…) or a .zip of the
-          DICOM folder from the patient&apos;s CD. Each frame is classified as glioma,
-          meningioma, pituitary tumour or no tumour, with Monte Carlo uncertainty; uncertain
-          studies are referred for review.
+          Upload a video of the chest CT series being scrolled (mp4, mov, webm…) or a .zip of
+          the DICOM folder from the patient&apos;s CD. Each frame is classified as normal,
+          adenocarcinoma, large-cell or squamous-cell carcinoma, with Monte Carlo uncertainty;
+          uncertain studies are referred for review.
         </p>
         {installed === false && (
           <p className="rounded bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-            The MRI model is not installed on the server yet.
+            The chest CT model is not installed on the server yet.
           </p>
         )}
         <div className="flex flex-wrap items-center gap-3">
@@ -132,7 +126,7 @@ export function MRIPlayer() {
             {study && (
               <div>
                 <div className="mb-1 flex justify-between text-xs text-slate-500">
-                  <span>Tumour probability per frame (click to jump)</span>
+                  <span>Abnormality probability per frame (click to jump)</span>
                   <span>key frame ★</span>
                 </div>
                 <div className="flex h-8 w-full overflow-hidden rounded" role="list">
@@ -140,10 +134,10 @@ export function MRIPlayer() {
                     <button
                       key={i}
                       role="listitem"
-                      title={`frame ${i + 1}: ${(100 * f.p_tumour).toFixed(0)}% tumour, ${NAMES[f.top_class]}`}
+                      title={`frame ${i + 1}: ${(100 * f.p_abnormal).toFixed(0)}% abnormal, ${name(f.top_class)}`}
                       onClick={() => seek(i)}
                       className={`relative flex-1 ${i === current ? 'outline outline-2 outline-sky-500' : ''}`}
-                      style={{ background: heat(f.p_tumour) }}
+                      style={{ background: heat(f.p_abnormal) }}
                     >
                       {i === study.key_frame && <span className="absolute inset-0 text-[10px] leading-8 text-white">★</span>}
                     </button>
@@ -151,8 +145,8 @@ export function MRIPlayer() {
                 </div>
                 {fr && (
                   <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
-                    Frame {current + 1}: {NAMES[fr.top_class]} ({(100 * fr.probs[fr.top_class]).toFixed(1)}%), tumour{' '}
-                    {(100 * fr.p_tumour).toFixed(1)}%, MC spread ±{(100 * fr.std_top).toFixed(1)}%
+                    Frame {current + 1}: {name(fr.top_class)} ({(100 * fr.probs[fr.top_class]).toFixed(1)}%), abnormal{' '}
+                    {(100 * fr.p_abnormal).toFixed(1)}%, MC spread ±{(100 * fr.std_top).toFixed(1)}%
                   </p>
                 )}
               </div>
@@ -167,7 +161,7 @@ export function MRIPlayer() {
                   {study.decision === 'deferred' ? 'Refer for review' : study.label_display}
                 </p>
                 <p className="text-xs text-slate-500">
-                  Tumour score {(100 * study.tumour_score).toFixed(1)}% (mean of the 5 most abnormal frames) ·{' '}
+                  Abnormality score {(100 * study.abnormal_score).toFixed(1)}% (mean of the 5 most abnormal frames) ·{' '}
                   {study.n_frames} frames analysed
                 </p>
                 {study.deferral_reasons.length > 0 && (
@@ -178,7 +172,7 @@ export function MRIPlayer() {
                 <dl className="mt-3 space-y-1 text-xs">
                   {Object.entries(study.type_probabilities).map(([k, v]) => (
                     <div key={k} className="flex items-center gap-2">
-                      <dt className="w-28">{NAMES[k]}</dt>
+                      <dt className="w-40">{name(k)}</dt>
                       <dd className="h-2 flex-1 rounded bg-slate-200 dark:bg-slate-800">
                         <div className="h-2 rounded bg-sky-600" style={{ width: `${100 * v}%` }} />
                       </dd>
@@ -186,14 +180,14 @@ export function MRIPlayer() {
                     </div>
                   ))}
                 </dl>
-                <p className="mt-2 text-[11px] text-slate-400">Tumour-type split among the top frames; agreement {(100 * study.type_agreement).toFixed(0)}%.</p>
+                <p className="mt-2 text-[11px] text-slate-400">Split among the top frames; agreement {(100 * study.type_agreement).toFixed(0)}%.</p>
               </div>
 
               <div className="card">
                 <div className="mb-2 flex items-center justify-between">
                   <h3 className="text-sm font-semibold">Key frame</h3>
                   <label className="text-xs">
-                    <input type="checkbox" checked={showCam} onChange={(e) => setShowCam(e.target.checked)} /> Grad-CAM ({NAMES[study.gradcam_class]})
+                    <input type="checkbox" checked={showCam} onChange={(e) => setShowCam(e.target.checked)} /> Grad-CAM ({name(study.gradcam_class)})
                   </label>
                 </div>
                 <img

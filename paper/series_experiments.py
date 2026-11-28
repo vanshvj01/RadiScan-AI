@@ -1,6 +1,6 @@
-"""All brain-MRI numbers and figures for the paper.
+"""All CD-player (chest CT) numbers and figures for the paper.
 
-    python -m paper.mri_experiments --run runs/mri --out runs/mri/results
+    python -m paper.series_experiments --run runs/ct --out runs/ct/results
 """
 
 from __future__ import annotations
@@ -26,12 +26,14 @@ from scipy.stats import spearmanr  # noqa: E402
 from sklearn.metrics import confusion_matrix, f1_score, precision_recall_fscore_support, roc_auc_score  # noqa: E402
 
 from radiscan.modules.explainability import GradCAM, overlay_heatmap  # noqa: E402
-from radiscan.mri import MRI_CLASSES, MRI_DISPLAY  # noqa: E402
-from radiscan.mri.data import MRIDataset, preprocess, read_gray, to_tensor  # noqa: E402
-from radiscan.mri.model import enable_dropout, load_mri_model  # noqa: E402
-from radiscan.mri.video import analyse_study, load_frames, select_frames  # noqa: E402
+from radiscan.series.data import SliceDataset, preprocess, read_gray, to_tensor  # noqa: E402
+from radiscan.series.model import enable_dropout, load_slice_model  # noqa: E402
+from radiscan.series.video import analyse_study, load_frames, select_frames  # noqa: E402
 
-log = logging.getLogger("mri_experiments")
+log = logging.getLogger("series_experiments")
+CLASSES: list = []
+DISPLAY: dict = {}
+NORMAL = "normal"
 EPS = 1e-8
 
 
@@ -89,10 +91,10 @@ def cal_metrics(mu, y):
 
 def cls_metrics(mu, y):
     pred = mu.argmax(1)
-    p, r, f, s = precision_recall_fscore_support(y, pred, labels=range(len(MRI_CLASSES)), zero_division=0)
-    aucs = [roc_auc_score(y == k, mu[:, k]) for k in range(len(MRI_CLASSES))]
-    per = [{"class": MRI_DISPLAY[c], "support": int(s[k]), "precision": float(p[k]), "recall": float(r[k]), "f1": float(f[k]), "auroc": float(aucs[k])} for k, c in enumerate(MRI_CLASSES)]
-    nt = MRI_CLASSES.index("notumor")
+    p, r, f, s = precision_recall_fscore_support(y, pred, labels=range(len(CLASSES)), zero_division=0)
+    aucs = [roc_auc_score(y == k, mu[:, k]) for k in range(len(CLASSES))]
+    per = [{"class": DISPLAY[c], "support": int(s[k]), "precision": float(p[k]), "recall": float(r[k]), "f1": float(f[k]), "auroc": float(aucs[k])} for k, c in enumerate(CLASSES)]
+    nt = CLASSES.index(NORMAL)
     tum_true, tum_score = (y != nt), 1 - mu[:, nt]
     tum_pred = pred != nt
     return {
@@ -100,10 +102,10 @@ def cls_metrics(mu, y):
         "balanced_accuracy": float(np.mean(r)),
         "macro_f1": float(f1_score(y, pred, average="macro")),
         "macro_auroc": float(np.mean(aucs)),
-        "tumour_vs_none": {"auroc": float(roc_auc_score(tum_true, tum_score)), "sensitivity": float((tum_pred & tum_true).sum() / tum_true.sum()),
+        "abnormal_vs_normal": {"auroc": float(roc_auc_score(tum_true, tum_score)), "sensitivity": float((tum_pred & tum_true).sum() / tum_true.sum()),
                             "specificity": float((~tum_pred & ~tum_true).sum() / (~tum_true).sum())},
         "per_class": per,
-        "confusion": confusion_matrix(y, pred, labels=range(len(MRI_CLASSES))).tolist(),
+        "confusion": confusion_matrix(y, pred, labels=range(len(CLASSES))).tolist(),
     }
 
 
@@ -145,11 +147,11 @@ def reliability_fig(mu_u, mu_t, y, path):
 def confusion_fig(cm, path):
     cm = np.array(cm)
     fig, ax = plt.subplots(figsize=(3.3, 3.0))
-    ax.imshow(cm / cm.sum(1, keepdims=True), cmap="Blues", vmin=0, vmax=1)
-    names = [MRI_DISPLAY[c].replace(" tumour", "") for c in MRI_CLASSES]
-    ax.set_xticks(range(4), names, fontsize=7, rotation=30), ax.set_yticks(range(4), names, fontsize=7)
-    for i in range(4):
-        for j in range(4):
+    ax.imshow(cm / np.maximum(cm.sum(1, keepdims=True), 1), cmap="Blues", vmin=0, vmax=1)
+    names = [DISPLAY[c].replace(" carcinoma", " ca.") for c in CLASSES]
+    ax.set_xticks(range(len(names)), names, fontsize=7, rotation=30), ax.set_yticks(range(len(names)), names, fontsize=7)
+    for i in range(len(names)):
+        for j in range(len(names)):
             ax.text(j, i, str(cm[i, j]), ha="center", va="center", fontsize=8, color="white" if cm[i, j] > 0.5 * cm[i].sum() else "black")
     ax.set_xlabel("predicted", fontsize=8), ax.set_ylabel("true", fontsize=8)
     fig.tight_layout()
@@ -160,7 +162,7 @@ def confusion_fig(cm, path):
 def gradcam_fig(model, df_test, mu, y, ent, device, path, size):
     pred = mu.argmax(1)
     picks = []
-    for k, c in enumerate(MRI_CLASSES):  # most confident correct case per class
+    for k, c in enumerate(CLASSES):  # most confident correct case per class
         idx = np.where((y == k) & (pred == k))[0]
         if len(idx):
             picks.append(("correct", int(idx[np.argmax(mu[idx, k])])))
@@ -180,9 +182,9 @@ def gradcam_fig(model, df_test, mu, y, ent, device, path, size):
             g = preprocess(read_gray(df_test.iloc[i]["path"]), size)
             hm = cam.generate(to_tensor(g)[None].to(device), [int(pred[i])])[int(pred[i])]
             a.imshow(overlay_heatmap(np.repeat(g[..., None], 3, 2), hm, 0.4))
-            a.set_title(f"{kind}: true {MRI_DISPLAY[MRI_CLASSES[y[i]]]}\npred {MRI_DISPLAY[MRI_CLASSES[pred[i]]]} p={mu[i].max():.2f} H={ent[i]:.2f}", fontsize=6)
+            a.set_title(f"{kind}: true {DISPLAY[CLASSES[y[i]]]}\npred {DISPLAY[CLASSES[pred[i]]]} p={mu[i].max():.2f} H={ent[i]:.2f}", fontsize=6)
             a.axis("off")
-            sel.append({"kind": kind, "index": i, "path": df_test.iloc[i]["path"], "true": MRI_CLASSES[y[i]], "pred": MRI_CLASSES[pred[i]], "p": float(mu[i].max()), "entropy": float(ent[i])})
+            sel.append({"kind": kind, "index": i, "path": df_test.iloc[i]["path"], "true": CLASSES[y[i]], "pred": CLASSES[pred[i]], "p": float(mu[i].max()), "entropy": float(ent[i])})
     for a in list(axs.flat)[n:]:
         a.axis("off")
     fig.tight_layout()
@@ -209,8 +211,8 @@ def bench(model, ckpt_path, df_test, size, out):
     res = {}
     imgs = [read_gray(p) for p in df_test["path"].iloc[:64]]
     for dev in (["cuda"] if torch.cuda.is_available() else []) + ["cpu"]:
-        m, _ = load_mri_model(ckpt_path, dev)
-        from radiscan.mri.model import mc_predict
+        m, _ = load_slice_model(ckpt_path, dev)
+        from radiscan.series.model import mc_predict
 
         ts = []
         for i in range(12):
@@ -221,7 +223,7 @@ def bench(model, ckpt_path, df_test, size, out):
                 torch.cuda.synchronize()
             ts.append(time.perf_counter() - t)
         r = {"per_slice_ms_S20": 1000 * float(np.median(ts[2:]))}
-        # synthetic "CD" video: 60 test slices at 4 fps, 2 s pause frames -> throughput only
+        # synthetic "CD" video: up to 60 test slices at 4 fps, 2 s pause frames -> throughput only
         with tempfile.TemporaryDirectory() as td:
             vp = Path(td) / "series.mp4"
             vw = cv2.VideoWriter(str(vp), cv2.VideoWriter_fourcc(*"mp4v"), 8, (512, 512))
@@ -242,7 +244,7 @@ def bench(model, ckpt_path, df_test, size, out):
     res["hardware"] = {"gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None, "cpu": platform.processor() or platform.machine(), "cpu_count": os.cpu_count()}
     res["parameters_m"] = sum(p.numel() for p in model.parameters()) / 1e6
     res["checkpoint_mb"] = Path(ckpt_path).stat().st_size / 1e6
-    (out / "mri_benchmark.json").write_text(json.dumps(res, indent=2))
+    (out / "ct_benchmark.json").write_text(json.dumps(res, indent=2))
     return res
 
 
@@ -256,20 +258,22 @@ def main(argv=None):
     run, out = Path(args.run), Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    ckpt = run / "mri_model.pth"
-    model, ck = load_mri_model(ckpt, device)
+    global CLASSES, DISPLAY, NORMAL
+    ckpt = run / "slice_model.pth"
+    model, ck = load_slice_model(ckpt, device)
+    CLASSES, DISPLAY, NORMAL = list(model.classes), dict(model.display), model.normal_class
     size = int(ck.get("size", 256))
     T = float(ck.get("temperature", 1.0))
     df = pd.read_csv(run / "splits.csv")
     dv, dt = df[df.split == "val"].reset_index(drop=True), df[df.split == "test"].reset_index(drop=True)
     cache: dict = {}
-    V = collect(model, MRIDataset(dv, size, cache=cache), device, args.s_max)
-    Te = collect(model, MRIDataset(dt, size, cache=cache), device, args.s_max)
+    V = collect(model, SliceDataset(dv, size, cache=cache), device, args.s_max)
+    Te = collect(model, SliceDataset(dt, size, cache=cache), device, args.s_max)
     y_v, y_t = V["y"], Te["y"]
     pv, pt, pt_u = post(V["mc"], T, 20), post(Te["mc"], T, 20), post(Te["mc"], 1.0, 20)
     det_t = softmax(Te["det"] / T).mean(0)
     det_u = softmax(Te["det"]).mean(0)
-    R = {"temperature": T, "best_epoch": ck.get("epoch"), "split_stats": ck.get("split_stats"), "history": ck.get("history")}
+    R = {"profile": ck.get("profile"), "classes": CLASSES, "display": DISPLAY, "normal": NORMAL, "temperature": T, "best_epoch": ck.get("epoch"), "split_stats": ck.get("split_stats"), "history": ck.get("history")}
     R["test"] = cls_metrics(pt["mu"], y_t)
     R["test_deterministic"] = {k: v for k, v in cls_metrics(det_t, y_t).items() if k in ("accuracy", "macro_f1", "macro_auroc")}
     R["val"] = {k: v for k, v in cls_metrics(pv["mu"], y_v).items() if k in ("accuracy", "macro_f1", "macro_auroc")}
@@ -290,17 +294,17 @@ def main(argv=None):
                       "mi_error_auroc": err_auroc(p["mi"], err) if S > 1 else float("nan"),
                       "mi_rank_corr_vs_Smax": float(spearmanr(p["mi"], ref["mi"])[0]) if S > 1 else float("nan")})
     R["mc_sweep"] = sweep
-    reliability_fig(pt_u["mu"], pt["mu"], y_t, out / "fig_mri_reliability.png")
-    confusion_fig(R["test"]["confusion"], out / "fig_mri_confusion.png")
-    risk_fig(pt["mu"], y_t, {"entropy": pt["entropy"], "mutual information": pt["mi"], "1 - max prob": 1 - pt["mu"].max(1)}, out / "fig_mri_risk_coverage.png")
-    R["gradcam"] = gradcam_fig(model, dt, pt["mu"], y_t, pt["entropy"], device, out / "fig_mri_gradcam.png", size)
-    (out / "mri_results.json").write_text(json.dumps(R, indent=2, default=float))
+    reliability_fig(pt_u["mu"], pt["mu"], y_t, out / "fig_ct_reliability.png")
+    confusion_fig(R["test"]["confusion"], out / "fig_ct_confusion.png")
+    risk_fig(pt["mu"], y_t, {"entropy": pt["entropy"], "mutual information": pt["mi"], "1 - max prob": 1 - pt["mu"].max(1)}, out / "fig_ct_risk_coverage.png")
+    R["gradcam"] = gradcam_fig(model, dt, pt["mu"], y_t, pt["entropy"], device, out / "fig_ct_gradcam.png", size)
+    (out / "ct_results.json").write_text(json.dumps(R, indent=2, default=float))
     try:
         R["benchmark"] = bench(model, ckpt, dt, size, out)
     except Exception as e:  # noqa: BLE001
         log.exception("benchmark failed: %s", e)
-    (out / "mri_results.json").write_text(json.dumps(R, indent=2, default=float))
-    log.info("MRI test: %s", json.dumps({k: R["test"][k] for k in ("accuracy", "macro_f1", "macro_auroc")}))
+    (out / "ct_results.json").write_text(json.dumps(R, indent=2, default=float))
+    log.info("CT test: %s", json.dumps({k: R["test"][k] for k in ("accuracy", "macro_f1", "macro_auroc")}))
     return 0
 
 

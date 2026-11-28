@@ -1,6 +1,6 @@
-"""Train the brain-MRI classifier.
+"""Train the slice classifier of the CD player (chest CT by default).
 
-    python -m radiscan.mri.train --data-root <folder with Training/ Testing/> --out runs/mri
+    python -m radiscan.series.train --data-root <folder containing train/ valid/ test/> --out runs/ct
 """
 
 from __future__ import annotations
@@ -17,11 +17,11 @@ import torch.nn.functional as F
 from sklearn.metrics import roc_auc_score
 from torch.utils.data import DataLoader
 
-from radiscan.mri import MRI_CLASSES
-from radiscan.mri.data import MRIDataset, build_splits
-from radiscan.mri.model import MRINet, fit_temperature
+from radiscan.series import DEFAULT_PROFILE, PROFILES
+from radiscan.series.data import SliceDataset, build_splits, find_root
+from radiscan.series.model import SliceNet, fit_temperature
 
-log = logging.getLogger("radiscan.mri.train")
+log = logging.getLogger("radiscan.series.train")
 
 
 @torch.no_grad()
@@ -45,6 +45,7 @@ def main(argv=None) -> int:
     ap.add_argument("--data-root", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--backbone", default="densenet121")
+    ap.add_argument("--profile", default=DEFAULT_PROFILE, choices=sorted(PROFILES))
     ap.add_argument("--epochs", type=int, default=12)
     ap.add_argument("--batch", type=int, default=32)
     ap.add_argument("--lr", type=float, default=3e-4)
@@ -60,17 +61,18 @@ def main(argv=None) -> int:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     t0 = time.time()
-    df, stats = build_splits(Path(args.data_root))
+    root = find_root(Path(args.data_root), PROFILES[args.profile]["classes"])
+    df, stats = build_splits(root, PROFILES[args.profile]["classes"])
     df.to_csv(out / "splits.csv", index=False)
     (out / "split_stats.json").write_text(json.dumps(stats, indent=2))
     log.info("splits %s (%.0fs)", json.dumps(stats), time.time() - t0)
 
     cache: dict = {}
-    mk = lambda s, train: MRIDataset(df[df.split == s], args.size, train=train, cache=cache)  # noqa: E731
+    mk = lambda s, train: SliceDataset(df[df.split == s], args.size, train=train, cache=cache)  # noqa: E731
     tr_dl = DataLoader(mk("train", True), batch_size=args.batch, shuffle=True, num_workers=args.workers, drop_last=True, persistent_workers=args.workers > 0)
     va_dl = DataLoader(mk("val", False), batch_size=64, num_workers=args.workers)
 
-    model = MRINet(args.backbone, pretrained=not args.no_pretrained).to(device)
+    model = SliceNet(args.backbone, pretrained=not args.no_pretrained, profile=args.profile).to(device)
     params = [{"params": model.cnn.parameters(), "lr": args.lr / 3}, {"params": model.head.parameters(), "lr": args.lr}]
     opt = torch.optim.AdamW(params, weight_decay=1e-4)
     steps = args.epochs * len(tr_dl)
@@ -101,19 +103,19 @@ def main(argv=None) -> int:
         score = acc + auc
         if score > best:
             best, best_ep, bad = score, ep, 0
-            model.save(out / "mri_model.pth", epoch=ep, size=args.size)
+            model.save(out / "slice_model.pth", epoch=ep, size=args.size)
         else:
             bad += 1
             if bad >= args.patience:
                 log.info("early stop after epoch %d", ep)
                 break
     (out / "history.json").write_text(json.dumps(hist, indent=2))
-    ck = torch.load(out / "mri_model.pth", map_location=device, weights_only=False)
+    ck = torch.load(out / "slice_model.pth", map_location=device, weights_only=False)
     model.load_state_dict(ck["state_dict"])
     zv, yv = logits_of(model, va_dl, device)
     T = fit_temperature(zv, yv)
     model.temperature.fill_(T)
-    model.save(out / "mri_model.pth", epoch=best_ep, size=args.size, temperature=T, history=hist, split_stats=stats)
+    model.save(out / "slice_model.pth", epoch=best_ep, size=args.size, temperature=T, history=hist, split_stats=stats)
     log.info("best epoch %d | T=%.3f | total %.1f min", best_ep, T, (time.time() - t0) / 60)
     return 0
 

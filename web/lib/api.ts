@@ -308,27 +308,30 @@ export interface Reminder {
   created_at: string;
 }
 
-export interface MRIFrame {
+export interface CDFrame {
   index: number;
   t: number;
-  p_tumour: number;
+  p_abnormal: number;
   top_class: string;
   probs: Record<string, number>;
   std_top: number;
   mutual_information: number;
 }
 
-export interface MRIStudy {
+export interface CDStudy {
   decision: 'reported' | 'deferred';
   label: string | null;
   label_display: string;
-  tumour_score: number;
+  abnormal_score: number;
+  modality: string;
+  normal_class: string;
+  display: Record<string, string>;
   type_probabilities: Record<string, number>;
   type_agreement: number;
   deferral_reasons: string[];
   key_frame: number;
   key_frame_time: number;
-  frames: MRIFrame[];
+  frames: CDFrame[];
   n_frames: number;
   disclaimer: string;
   source: { source: string; fps?: number; decoded_frames?: number; slices?: number };
@@ -518,12 +521,12 @@ export const api = {
     });
   },
 
-  mriStatus: () => request<{ installed: boolean; classes: string[] }>('/mri/status'),
+  cdStatus: () => request<{ installed: boolean; modality: string; classes: string[] }>('/cd/status'),
 
-  mriAnalyze(file: File) {
+  cdAnalyze(file: File) {
     const form = new FormData();
     form.append('file', file);
-    return request<MRIStudy>('/mri/analyze', { method: 'POST', body: form });
+    return request<CDStudy>('/cd/analyze', { method: 'POST', body: form });
   },
 
   status: (scanId: number) =>

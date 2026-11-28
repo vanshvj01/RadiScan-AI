@@ -6,7 +6,7 @@ import { AuthGate, useMe } from '@/components/AuthGate';
 import { ComparePanel } from '@/components/ComparePanel';
 import { DoctorReportPanel } from '@/components/DoctorReportPanel';
 import { HeatmapViewer } from '@/components/HeatmapViewer';
-import { MRIPlayer } from '@/components/MRIPlayer';
+import { CDPlayer } from '@/components/CDPlayer';
 import { PatientHistoryPanel } from '@/components/PatientHistoryPanel';
 import { PatientReportPanel } from '@/components/PatientReportPanel';
 import { PatientsPanel } from '@/components/PatientsPanel';
@@ -46,7 +46,7 @@ function Dashboard() {
   const [offline, setOffline] = useState(false);
   // Bumped after anything that changes the worklist, stats or reminders.
   const [changes, setChanges] = useState(0);
-  const [modality, setModality] = useState<'xray' | 'mri'>('xray');
+  const [modality, setModality] = useState<'xray' | 'ct'>('xray');
   const changed = useCallback(() => setChanges((n) => n + 1), []);
 
   const checkHealth = useCallback(() => {
@@ -131,7 +131,7 @@ function Dashboard() {
         {(
           [
             ['xray', 'Chest X-ray'],
-            ['mri', 'Brain MRI (CD / video)'],
+            ['ct', 'Chest CT (CD / video)'],
           ] as const
         ).map(([k, label]) => (
           <button
@@ -146,8 +146,8 @@ function Dashboard() {
         ))}
       </div>
 
-      {modality === 'mri' ? (
-        <MRIPlayer />
+      {modality === 'ct' ? (
+        <CDPlayer />
       ) : (
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[380px_1fr]">
         <div className="space-y-6">

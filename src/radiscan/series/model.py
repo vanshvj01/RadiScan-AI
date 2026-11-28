@@ -1,4 +1,4 @@
-"""4-class brain-MRI classifier with MC Dropout, temperature scaling and Grad-CAM."""
+"""Slice classifier (chest CT by default) with MC Dropout, temperature scaling and Grad-CAM."""
 
 from __future__ import annotations
 
@@ -10,13 +10,18 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from radiscan.models.backbone import Backbone
-from radiscan.mri import MRI_CLASSES
+from radiscan.series import DEFAULT_PROFILE, PROFILES
 
 
-class MRINet(nn.Module):
-    def __init__(self, backbone: str = "densenet121", pretrained: bool = True, dropout: float = 0.3, classes=MRI_CLASSES):
+class SliceNet(nn.Module):
+    def __init__(self, backbone: str = "densenet121", pretrained: bool = True, dropout: float = 0.3, profile: str = DEFAULT_PROFILE, classes=None, display=None, normal=None):
         super().__init__()
-        self.classes = list(classes)
+        prof = PROFILES.get(profile, {})
+        self.profile = profile
+        self.classes = list(classes or prof["classes"])
+        self.display = dict(display or prof.get("display", {c: c for c in self.classes}))
+        self.normal_class = normal or prof.get("normal", self.classes[0])
+        self.title = prof.get("title", profile)
         self.backbone_name = backbone
         self.cnn = Backbone(backbone, pretrained=pretrained)
         d = self.cnn.out_features
@@ -34,12 +39,12 @@ class MRINet(nn.Module):
         return {"disease_logits": z, "probs": F.softmax(z / self.temperature, dim=1)}
 
     def save(self, path: Path, **meta):
-        torch.save({"state_dict": self.state_dict(), "classes": self.classes, "backbone": self.backbone_name, **meta}, path)
+        torch.save({"state_dict": self.state_dict(), "classes": self.classes, "display": self.display, "normal": self.normal_class, "profile": self.profile, "backbone": self.backbone_name, **meta}, path)
 
 
-def load_mri_model(path, device="cpu"):
+def load_slice_model(path, device="cpu"):
     ck = torch.load(path, map_location=device, weights_only=False)
-    m = MRINet(ck.get("backbone", "densenet121"), pretrained=False, classes=ck.get("classes", MRI_CLASSES))
+    m = SliceNet(ck.get("backbone", "densenet121"), pretrained=False, profile=ck.get("profile", DEFAULT_PROFILE), classes=ck.get("classes"), display=ck.get("display"), normal=ck.get("normal"))
     m.load_state_dict(ck["state_dict"])
     return m.to(device).eval(), ck
 
