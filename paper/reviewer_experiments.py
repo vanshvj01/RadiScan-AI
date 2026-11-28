@@ -182,7 +182,8 @@ def make_dataset(cfg: Config, csv: str, labels, max_images=None) -> ChestXrayDat
         strict=True,
         uncertain_policy="ignore",  # labels only feed raw_labels below
         frontal_only=cfg.data.frontal_only,
-        auto_crop=cfg.data.auto_crop,
+        auto_crop=cfg.data.auto_crop and not cfg.data.preprocessed,
+        use_clahe=not cfg.data.preprocessed,
         max_images=max_images,
     )
 
@@ -231,8 +232,13 @@ def sigmoid(z):
     return 1.0 / (1.0 + np.exp(-z))
 
 
+CAL = None  # deployed calibration transform (class-wise Platt) when the checkpoint uses it
+
+
 def posterior(mc_logits: np.ndarray, temperature: float, idx=None, transform=None) -> dict:
     """Deployed estimator: per pass, average the two TTA views; then mean/std over passes."""
+    if transform is None and CAL is not None:
+        transform = CAL
     z = mc_logits if idx is None else mc_logits[idx]
     if transform is not None:
         z = transform(z)
@@ -302,6 +308,8 @@ def risk_at(error, score, coverage):
 
 
 def binary_auroc(target, score):
+    ok = np.isfinite(score)
+    target, score = target[ok], score[ok]
     if 0 < target.sum() < len(target):
         return float(roc_auc_score(target, score))
     return float("nan")
@@ -374,6 +382,9 @@ def fit_platt(logits, y, m):
     params = []
     for k in range(y.shape[1]):
         keep = m[:, k] > 0
+        if len(np.unique(y[keep, k])) < 2:
+            params.append((1.0, 0.0))
+            continue
         lr = LogisticRegression(C=1e4, max_iter=1000)
         lr.fit(logits[keep, k : k + 1], y[keep, k].astype(int))
         params.append((float(lr.coef_[0, 0]), float(lr.intercept_[0])))
@@ -990,6 +1001,10 @@ def main(argv=None) -> int:
         "spearman_std": float(spearmanr(dep["std"].ravel(), mine["sd"].ravel())[0]),
     }
 
+    global CAL
+    if float(getattr(model, "cal_platt", torch.zeros(1))) > 0.5:
+        a_, b_ = model.cal_scale.cpu().numpy(), model.cal_bias.cpu().numpy()
+        CAL = lambda z: z * a_ + b_  # noqa: E731
     S = 20
     idx20 = np.arange(min(S, args.s_max))
     post_test = posterior(test["mc"], T, idx=idx20)

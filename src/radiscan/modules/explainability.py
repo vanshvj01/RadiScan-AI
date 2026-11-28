@@ -64,6 +64,7 @@ class GradCAM:
         self._handles.clear()
 
     def _save_activation(self, _module, _inp, output) -> None:
+        self._act_graph = output  # kept in the graph for torch.autograd.grad
         self.activations = output.detach()
 
     def _save_gradient(self, _module, _grad_in, grad_out) -> None:
@@ -102,13 +103,21 @@ class GradCAM:
         self.model.eval()
         heatmaps: dict[int, np.ndarray] = {}
 
-        for idx in class_indices:
-            self.model.zero_grad(set_to_none=True)
+        idxs = [int(i) for i in class_indices]
+        # One forward pass serves every requested class: the graph is kept and
+        # back-propagated once per class (previously a full forward per class).
+        # Gradients are taken only with respect to the target layer's output,
+        # so back-propagation stops there instead of running through the whole
+        # backbone to produce parameter gradients nobody uses.
+        with torch.enable_grad():
+            inp = image.clone().requires_grad_(True)
+            out = self.model(inp)
+        for n_done, idx in enumerate(idxs):
             with torch.enable_grad():
-                inp = image.clone().requires_grad_(True)
-                out = self.model(inp)
                 score = out["disease_logits"][0, idx]
-                score.backward(retain_graph=False)
+                self.gradients = torch.autograd.grad(
+                    score, self._act_graph, retain_graph=n_done < len(idxs) - 1
+                )[0].detach()
 
             if self.activations is None or self.gradients is None:
                 raise RuntimeError(

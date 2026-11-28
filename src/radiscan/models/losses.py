@@ -177,7 +177,12 @@ class MultiTaskLoss(nn.Module):
     def forward(
         self, outputs: dict[str, torch.Tensor], batch: dict[str, torch.Tensor]
     ) -> tuple[torch.Tensor, dict[str, float]]:
-        targets = batch["labels"]
+        # Losses run in fp32 even under autocast: in fp16, sigmoid outputs below
+        # ~6e-8 underflow to 0, clamp(min=1e-8) cannot lift them (1e-8 is not
+        # representable), and log(0) turns the loss into NaN once the model is
+        # confident -- GradScaler then silently skips updates.
+        outputs = {k: (v.float() if torch.is_tensor(v) else v) for k, v in outputs.items()}
+        targets = batch["labels"].float()
         mask = batch.get("label_mask")
 
         disease = self.disease_loss(outputs["disease_logits"], targets, mask)

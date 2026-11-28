@@ -94,6 +94,9 @@ def main(argv: list[str] | None = None) -> int:
         mc,
     )
 
+    # Evaluate against definite labels only: uncertain test annotations are
+    # masked, never replaced by the training-time smoothed (random) targets.
+    cfg.data.uncertain_policy = "ignore"
     loaders = build_dataloaders(cfg, verify=False)
     loader = loaders.get(args.split) or loaders["val"]
 
@@ -106,7 +109,8 @@ def main(argv: list[str] | None = None) -> int:
 
     overall = summarize(rows)
     competition = summarize(rows, subset=CHEXPERT_COMPETITION_LABELS)
-    ece, _ = expected_calibration_error(targets, probs)
+    keep = masks.ravel() > 0
+    ece, _ = expected_calibration_error(targets.ravel()[keep], probs.ravel()[keep])
 
     quartiles = uncertainty_quartiles(targets, probs, stds, thresholds, labels)
     selective = selective_prediction_curve(targets, probs, stds)

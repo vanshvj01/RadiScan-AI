@@ -64,7 +64,11 @@ class RadiScanPredictor:
         self.auto_crop = bool(
             (self.meta.get("config") or {}).get("data", {}).get("auto_crop", False)
         )
-        self.reporter = ReportGenerator(thresholds=self.thresholds)
+        tau = (self.meta.get("deferral") or {}).get("tau")
+        self.reporter = ReportGenerator(
+            thresholds=self.thresholds,
+            uncertainty_defer=float(tau) if tau not in (None, float("inf")) else float("inf"),
+        )
 
     # -- preprocessing -------------------------------------------------------
     def prepare(self, source: str | Path | bytes, filename: str | None = None):

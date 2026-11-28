@@ -68,25 +68,45 @@ class RadiScanNet(nn.Module):
         )
 
         # Post-hoc calibration, filled in after training. Identity until then.
+        # Temperature (one scalar) is always fitted; class-wise Platt scaling
+        # (per-finding slope and intercept) is used instead when it fits the
+        # validation set better -- needed because Asymmetric Loss shifts
+        # probabilities, which a single temperature cannot undo.
         self.register_buffer("temperature", torch.ones(1))
+        n = len(self.labels)
+        self.register_buffer("cal_scale", torch.ones(n))
+        self.register_buffer("cal_bias", torch.zeros(n))
+        self.register_buffer("cal_platt", torch.zeros(1))  # 1.0 = Platt active
 
     # -- forward -------------------------------------------------------------
-    def trunk(self, x: torch.Tensor) -> torch.Tensor:
+    def trunk_features(self, x: torch.Tensor) -> torch.Tensor:
+        """Deterministic part of the network (no dropout before this point)."""
         feats = self.cnn(x)
         if self.vit is not None:
             feats = torch.cat([feats, self.vit(x)], dim=1)
-        return self.fuse(feats)
+        return feats
 
-    def forward(self, x: torch.Tensor, calibrated: bool = False) -> dict[str, torch.Tensor]:
-        out = self.head(self.trunk(x))
+    def trunk(self, x: torch.Tensor) -> torch.Tensor:
+        return self.fuse(self.trunk_features(x))
+
+    def calibrate_logits(self, logits: torch.Tensor) -> torch.Tensor:
+        if float(self.cal_platt) > 0.5:
+            return logits * self.cal_scale + self.cal_bias
+        return logits / self.temperature.clamp(min=1e-3)
+
+    def heads_forward(self, feats: torch.Tensor, calibrated: bool = False) -> dict[str, torch.Tensor]:
+        out = self.head(self.fuse(feats))
         logits = out["disease_logits"]
         if calibrated:
-            logits = logits / self.temperature.clamp(min=1e-3)
+            logits = self.calibrate_logits(logits)
             out["disease_logits"] = logits
         out["disease_probs"] = torch.sigmoid(logits)
         if "fracture_logit" in out:
             out["fracture_prob"] = torch.sigmoid(out["fracture_logit"])
         return out
+
+    def forward(self, x: torch.Tensor, calibrated: bool = False) -> dict[str, torch.Tensor]:
+        return self.heads_forward(self.trunk_features(x), calibrated=calibrated)
 
     # -- parameter groups for layer-wise LR ----------------------------------
     def param_groups(self, base_lr: float, head_mult: float = 10.0, weight_decay: float = 1e-4):
@@ -193,7 +213,10 @@ def load_model(
         fracture_head=any(k.startswith("head.fracture") for k in ckpt["state_dict"]),
         confidence_head=any(k.startswith("head.confidence") for k in ckpt["state_dict"]),
     )
-    missing, unexpected = model.load_state_dict(ckpt["state_dict"], strict=strict)
+    sd = dict(ckpt["state_dict"])
+    for key in ("cal_scale", "cal_bias", "cal_platt"):  # older checkpoints
+        sd.setdefault(key, getattr(model, key).clone())
+    missing, unexpected = model.load_state_dict(sd, strict=strict)
     if missing or unexpected:
         log.warning("State dict mismatch. missing=%s unexpected=%s", missing, unexpected)
 

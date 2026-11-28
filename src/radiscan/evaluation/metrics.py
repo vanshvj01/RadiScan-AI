@@ -99,6 +99,7 @@ def optimal_thresholds(
     labels: list[str] | tuple[str, ...],
     objective: str = "f1",
     min_recall: float = 0.0,
+    mask: np.ndarray | None = None,
 ) -> dict[str, float]:
     """Per-class operating points, tuned on the validation set only.
 
@@ -110,8 +111,9 @@ def optimal_thresholds(
     """
     out: dict[str, float] = {}
     for i, name in enumerate(labels):
-        yt = (y_true[:, i] >= 0.5).astype(int)
-        yp = y_prob[:, i]
+        keep = slice(None) if mask is None else mask[:, i] > 0
+        yt = (y_true[keep, i] >= 0.5).astype(int)
+        yp = y_prob[keep, i]
         if yt.sum() == 0:
             out[name] = 0.5
             continue

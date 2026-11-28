@@ -23,6 +23,7 @@ import logging
 from pathlib import Path
 
 import numpy as np
+import torch
 
 from radiscan.cli._common import add_common_args, parse_overrides, setup_logging
 from radiscan.config import Config
@@ -35,6 +36,40 @@ from radiscan.utils.device import describe_device, resolve_device
 from radiscan.utils.seed import set_seed
 
 log = logging.getLogger(__name__)
+
+
+@torch.no_grad()
+def select_deferral_tolerance(model, loader, device, thresholds, labels, targets=(0.95, 0.90, 0.80), s=20):
+    """Choose the sigma tolerance of the deferral rule on validation data only.
+
+    A finding is deferred when its 95% MC interval straddles its threshold or
+    its posterior std reaches tau. For each target coverage c*, tau is the
+    smallest value whose validation coverage reaches c* (coverage rises with
+    tau). The test split never enters this choice.
+    """
+    from radiscan.modules.uncertainty import predict_with_uncertainty
+
+    lo, hi, sd, mu = [], [], [], []
+    for batch in loader:
+        out = predict_with_uncertainty(model, batch["image"].to(device), n_samples=s, tta_hflip=True)
+        lo.append(out["ci_low"]); hi.append(out["ci_high"]); sd.append(out["std"]); mu.append(out["mean"])
+    lo, hi, sd = np.concatenate(lo), np.concatenate(hi), np.concatenate(sd)
+    t = np.array([thresholds.get(lab, 0.5) for lab in labels])
+    cols = [k for k, lab in enumerate(labels) if lab != "No Finding"]
+    straddle = ((lo < t) & (t <= hi))[:, cols]
+    sdc = sd[:, cols]
+    out = {"interval_only_coverage": float(1 - straddle.mean())}
+    cand = np.unique(np.concatenate([np.quantile(sdc, np.linspace(0.5, 1.0, 501)), [np.inf]]))
+    for c in targets:
+        tau = float("inf")
+        for x in cand:
+            if 1 - (straddle | (sdc >= x)).mean() >= c:
+                tau = float(x)
+                break
+        out[f"tau_{int(c * 100)}"] = tau
+    out["tau"] = out["tau_90"]
+    log.info("Deferral tolerance from validation: %s", out)
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -100,12 +135,21 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     best_model, meta = load_model(best_path, device=device, expected_labels=labels)
-    logits, targets, mask = collect_logits(best_model, loaders["val"], device)
+    # Calibrate and tune operating points against definite labels only: uncertain
+    # validation annotations are masked, not replaced by random smoothed targets.
+    import copy
+
+    eval_cfg = copy.deepcopy(cfg)
+    eval_cfg.data.uncertain_policy = "ignore"
+    val_loader = build_dataloaders(eval_cfg, verify=False)["val"]
+    logits, targets, mask = collect_logits(best_model, val_loader, device)
 
     calib = calibrate_model(best_model, logits, targets, mask)
-    probs = 1 / (1 + np.exp(-logits / calib["temperature"]))
-    thresholds = optimal_thresholds(targets, probs, labels, objective="f1")
+    with torch.no_grad():
+        probs = torch.sigmoid(best_model.calibrate_logits(torch.tensor(logits).to(best_model.temperature.device))).cpu().numpy()
+    thresholds = optimal_thresholds(targets, probs, labels, objective="f1", mask=mask)
     rows = per_class_metrics(targets, probs, labels, thresholds=thresholds, mask=mask)
+    deferral = select_deferral_tolerance(best_model, val_loader, device, thresholds, labels)
     summary = summarize(rows)
 
     # A checkpoint trained on synthetic data must carry that fact in its own
@@ -127,6 +171,7 @@ def main(argv: list[str] | None = None) -> int:
         epoch=meta.get("epoch"),
         metrics={**summary, **calib},
         thresholds=thresholds,
+        deferral=deferral,
         config=cfg.to_dict(),
         model_version=model_version,
     )

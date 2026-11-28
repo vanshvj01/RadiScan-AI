@@ -71,10 +71,21 @@ def predict_with_uncertainty(
     fracture_samples: list[torch.Tensor] = []
     confidences: list[torch.Tensor] = []
 
+    # Every dropout layer of RadiScanNet sits after the convolutional trunk, so
+    # the trunk output is identical across MC passes. Compute it once per view
+    # and re-sample only the fusion block and heads: mathematically the same
+    # estimator, ~S times cheaper (40 DenseNet passes become 2 at S=20).
+    cached = hasattr(model, "trunk_features") and hasattr(model, "heads_forward")
+    feats = [model.trunk_features(v) for v in views] if cached else None
+
     for _ in range(n_samples):
         per_view = []
-        for view in views:
-            out = model(view, calibrated=calibrated)
+        for vi, view in enumerate(views):
+            out = (
+                model.heads_forward(feats[vi], calibrated=calibrated)
+                if cached
+                else model(view, calibrated=calibrated)
+            )
             per_view.append(out["disease_probs"])
             if "fracture_prob" in out:
                 fracture_samples.append(out["fracture_prob"].squeeze(-1))

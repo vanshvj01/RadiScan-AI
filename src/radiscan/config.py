@@ -31,6 +31,10 @@ class DataConfig:
     # image (radiscan.data.enhance). Recorded in the checkpoint, so inference
     # applies exactly what training did.
     auto_crop: bool = True
+    # True when the CSVs point at an image cache built by radiscan.cli.cache_images,
+    # whose images are already cropped and CLAHE-enhanced. The loader then skips
+    # both steps; auto_crop stays recorded so inference still crops raw uploads.
+    preprocessed: bool = False
 
 
 @dataclass

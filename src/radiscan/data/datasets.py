@@ -301,7 +301,8 @@ def build_dataloaders(cfg, verify: bool = True) -> dict[str, Any]:
         lsr_low=cfg.data.lsr_low,
         lsr_high=cfg.data.lsr_high,
         frontal_only=cfg.data.frontal_only,
-        auto_crop=cfg.data.auto_crop,
+        auto_crop=cfg.data.auto_crop and not cfg.data.preprocessed,
+        use_clahe=not cfg.data.preprocessed,
         strict=True,
     )
 
