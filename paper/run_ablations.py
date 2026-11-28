@@ -56,7 +56,11 @@ def evaluate_arm(cfg: Config, ckpt: Path, device, s: int = 20) -> dict:
     labels = list(model.labels)
     ds = make_dataset(cfg, cfg.data.test_csv, labels)
     data = collect(model, ds, device, s, 64, cfg.data.num_workers, check=False)
-    post = posterior(data["mc"], float(model.temperature.item()))
+    transform = None
+    if float(getattr(model, "cal_platt", torch.zeros(1))) > 0.5:  # deployed class-wise Platt
+        a_, b_ = model.cal_scale.cpu().numpy(), model.cal_bias.cpu().numpy()
+        transform = lambda z: z * a_ + b_  # noqa: E731
+    post = posterior(data["mc"], float(model.temperature.item()), transform=transform)
     y, m = masks(data["raw"])
     rows = per_class_metrics(y, post["mu"], labels, thresholds=meta.get("thresholds", {}), mask=m)
     ov = summarize(rows)
