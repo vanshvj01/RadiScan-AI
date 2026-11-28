@@ -991,6 +991,10 @@ def main(argv=None) -> int:
             **{f"test_{k}": (np.array(None) if v is None else np.asarray(v)) for k, v in test.items()},
         )
 
+    global CAL
+    if float(getattr(model, "cal_platt", torch.zeros(1))) > 0.5:
+        a_, b_ = model.cal_scale.cpu().numpy(), model.cal_bias.cpu().numpy()
+        CAL = lambda z: z * a_ + b_  # noqa: E731
     # equivalence of the cached estimator with the deployed one, on a few images
     xb = torch.stack([test_ds[i]["image"] for i in range(min(4, len(test_ds)))]).to(device)
     torch.manual_seed(1)
@@ -1001,10 +1005,6 @@ def main(argv=None) -> int:
         "spearman_std": float(spearmanr(dep["std"].ravel(), mine["sd"].ravel())[0]),
     }
 
-    global CAL
-    if float(getattr(model, "cal_platt", torch.zeros(1))) > 0.5:
-        a_, b_ = model.cal_scale.cpu().numpy(), model.cal_bias.cpu().numpy()
-        CAL = lambda z: z * a_ + b_  # noqa: E731
     S = 20
     idx20 = np.arange(min(S, args.s_max))
     post_test = posterior(test["mc"], T, idx=idx20)
