@@ -5,6 +5,42 @@ import { useEffect, useState } from 'react';
 import { api, type Finding } from '@/lib/api';
 
 /**
+ * Fetch an authenticated image as an object URL.
+ *
+ * Returns null while loading (or when ``path`` is null) and undefined if the
+ * fetch failed. The URL is cleared as soon as ``path`` changes, and a response
+ * that arrives after the path has changed is discarded, so a slow request for
+ * the previous scan can never overwrite the current one.
+ */
+function useAuthedImage(path: string | null): string | null | undefined {
+  const [url, setUrl] = useState<string | null | undefined>(null);
+  useEffect(() => {
+    setUrl(null);
+    if (!path) return;
+    let created: string | null = null;
+    let cancelled = false;
+    api
+      .authedImage(path)
+      .then((u) => {
+        if (cancelled) {
+          URL.revokeObjectURL(u);
+          return;
+        }
+        created = u;
+        setUrl(u);
+      })
+      .catch(() => {
+        if (!cancelled) setUrl(undefined);
+      });
+    return () => {
+      cancelled = true;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [path]);
+  return url;
+}
+
+/**
  * Side-by-side original (or its cleaned-up version) and Grad-CAM overlay.
  *
  * Both images sit behind authentication, so they are fetched as blobs rather
@@ -24,58 +60,24 @@ export function HeatmapViewer({
 }) {
   const withMaps = findings.filter((f) => f.heatmap_url);
   const [selected, setSelected] = useState(withMaps[0]?.label ?? '');
-  const [original, setOriginal] = useState<string | null>(null);
-  const [enhanced, setEnhanced] = useState<string | null>(null);
   const [view, setView] = useState<'enhanced' | 'original'>(enhancedUrl ? 'enhanced' : 'original');
 
+  // A different scan (another patient, or a prior study opened from the
+  // history) must start from a clean slate: its own first finding and its own
+  // default view. Without this, the previous scan's selection survived and its
+  // X-ray / heatmap stayed on screen.
   useEffect(() => {
-    if (!enhancedUrl) return;
-    let url: string | null = null;
-    api
-      .authedImage(enhancedUrl)
-      .then((u) => {
-        url = u;
-        setEnhanced(u);
-      })
-      .catch(() => setEnhanced(null));
-    return () => {
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [enhancedUrl]);
-  const [overlay, setOverlay] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let url: string | null = null;
-    api
-      .authedImage(`/api/v1/predict/image/${scanId}`)
-      .then((u) => {
-        url = u;
-        setOriginal(u);
-      })
-      .catch(() => setOriginal(null));
-    return () => {
-      if (url) URL.revokeObjectURL(url);
-    };
+    setSelected(withMaps[0]?.label ?? '');
+    setView(enhancedUrl ? 'enhanced' : 'original');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scanId]);
 
-  useEffect(() => {
-    const finding = withMaps.find((f) => f.label === selected);
-    if (!finding?.heatmap_url) return;
-    let url: string | null = null;
-    setError(null);
-    api
-      .authedImage(finding.heatmap_url)
-      .then((u) => {
-        url = u;
-        setOverlay(u);
-      })
-      .catch(() => setError('Heatmap unavailable for this finding.'));
-    return () => {
-      if (url) URL.revokeObjectURL(url);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected, scanId]);
+  const selectedFinding = withMaps.find((f) => f.label === selected);
+  const original = useAuthedImage(`/api/v1/predict/image/${scanId}`);
+  const enhanced = useAuthedImage(enhancedUrl);
+  const overlay = useAuthedImage(selectedFinding?.heatmap_url ?? null);
+  const error =
+    selectedFinding?.heatmap_url && overlay === undefined ? 'Heatmap unavailable for this finding.' : null;
 
   const leftSrc = view === 'enhanced' && enhanced ? enhanced : original;
   const leftLabel = view === 'enhanced' && enhanced ? 'Enhanced' : 'Original';

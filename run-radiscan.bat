@@ -10,7 +10,7 @@ if not exist ".venv\Scripts\activate.bat" (
 )
 
 start "RadiScan API (port 8000)" cmd /k "call .venv\Scripts\activate.bat && uvicorn services.api.main:app --reload"
-start "RadiScan dashboard (port 3000)" cmd /k "cd web && (if not exist node_modules npm install) && npm run dev"
+start "RadiScan dashboard (port 3000)" cmd /k "cd web && npm install && npm run dev"
 
 echo Waiting for the servers to start...
 timeout /t 15 /nobreak >nul

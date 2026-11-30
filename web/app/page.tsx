@@ -223,15 +223,17 @@ function Dashboard() {
           {result ? (
             <>
               {!doctor && <PatientReportPanel key={`pr-${result.scan_id}`} scanId={result.scan_id} />}
-              <ResultsPanel result={result} />
+              <ResultsPanel key={`rp-${result.scan_id}`} result={result} />
               {doctor && (
                 <>
                   <ReviewPanel
+                    key={`rv-${result.scan_id}`}
                     scanId={result.scan_id}
                     findings={result.findings}
                     onSaved={changed}
                   />
                   <DoctorReportPanel
+                    key={`dr-${result.scan_id}`}
                     scanId={result.scan_id}
                     labels={result.label_set}
                     hasPatient={result.patient_id !== null}
@@ -239,7 +241,7 @@ function Dashboard() {
                   />
                 </>
               )}
-              {result.patient_id !== null && <ComparePanel scanId={result.scan_id} />}
+              {result.patient_id !== null && <ComparePanel key={`cp-${result.scan_id}`} scanId={result.scan_id} />}
               {result.patient_id !== null && (
                 <PatientHistoryPanel
                   patientId={result.patient_id}
@@ -248,7 +250,10 @@ function Dashboard() {
                   onOpen={openScan}
                 />
               )}
+              {/* Keyed by scan: switching patient or study must never reuse the
+                  previous scan's images or selections. */}
               <HeatmapViewer
+                key={`hv-${result.scan_id}`}
                 scanId={result.scan_id}
                 findings={result.findings}
                 enhancedUrl={result.enhanced_url}
