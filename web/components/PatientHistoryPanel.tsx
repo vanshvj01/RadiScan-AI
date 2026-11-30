@@ -25,6 +25,13 @@ export function PatientHistoryPanel({
 }) {
   const [history, setHistory] = useState<PatientHistory | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Collapsed by default so the reading view stays uncluttered; one click
+  // shows the full history and the change table.
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    setExpanded(false);
+  }, [patientId]);
 
   useEffect(() => {
     setHistory(null);
@@ -61,19 +68,46 @@ export function PatientHistoryPanel({
     .filter((f) => f.label !== 'No Finding')
     .slice(0, 4);
 
+  // When browsing a patient (no scan open) show the latest few right away;
+  // when reading a scan, show only the summary line until asked.
+  const PREVIEW = 3;
+  const visible = expanded ? priors : currentScanId ? [] : priors.slice(0, PREVIEW);
+  const hidden = priors.length - visible.length;
+  const latest = priors[0];
+
   return (
     <div className="card">
-      <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-sm font-semibold">
-          {currentScanId ? 'Prior studies' : 'Patient history'} ·{' '}
-          {history.patient_name || history.patient_username}
-        </h2>
-        <span className="text-xs text-slate-400">
-          {history.items.length} stud{history.items.length === 1 ? 'y' : 'ies'} on record
+      <button
+        type="button"
+        className="flex w-full items-center justify-between gap-3 text-left"
+        onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded}
+      >
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold">
+            {currentScanId ? 'Prior studies' : 'Patient history'} ·{' '}
+            {history.patient_name || history.patient_username}
+          </span>
+          <span className="block text-xs text-slate-500">
+            {priors.length === 0
+              ? currentScanId
+                ? 'No earlier studies'
+                : 'No studies yet'
+              : `${priors.length} stud${priors.length === 1 ? 'y' : 'ies'}` +
+                (latest
+                  ? ` · latest ${new Date(latest.created_at).toLocaleDateString()}` +
+                    (latest.top_finding ? ` · ${latest.top_finding}` : '')
+                  : '')}
+          </span>
         </span>
-      </div>
+        {priors.length > 0 && (
+          <span className="shrink-0 text-xs font-medium text-slate-600 dark:text-slate-300">
+            {expanded ? 'Hide ▴' : 'Show all ▾'}
+          </span>
+        )}
+      </button>
 
-      {currentScanId && previous && compare.length > 0 && (
+      {expanded && currentScanId && previous && compare.length > 0 && (
         <div className="mt-3 overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
@@ -124,13 +158,9 @@ export function PatientHistoryPanel({
         </div>
       )}
 
-      {priors.length === 0 ? (
-        <p className="mt-3 text-sm text-slate-500">
-          {currentScanId ? 'No earlier studies for this patient.' : 'No studies yet.'}
-        </p>
-      ) : (
+      {visible.length > 0 && (
         <ul className="mt-3 divide-y divide-slate-100 text-sm dark:divide-slate-800">
-          {priors.map((i) => (
+          {visible.map((i) => (
             <li key={i.scan_id}>
               <button
                 className="flex w-full items-center justify-between gap-3 py-2 text-left"
@@ -156,6 +186,15 @@ export function PatientHistoryPanel({
             </li>
           ))}
         </ul>
+      )}
+      {!expanded && hidden > 0 && visible.length > 0 && (
+        <button
+          type="button"
+          className="mt-2 text-xs font-medium text-slate-600 underline dark:text-slate-300"
+          onClick={() => setExpanded(true)}
+        >
+          Show {hidden} more
+        </button>
       )}
     </div>
   );
