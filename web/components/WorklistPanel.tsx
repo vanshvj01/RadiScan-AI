@@ -5,6 +5,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, type WorklistItem } from '@/lib/api';
 import { RISK_STYLES } from './ResultsPanel';
 
+const PREVIEW = 5;
+
 const REPORT_BADGE: Record<WorklistItem['report_status'], string> = {
   none: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
   draft: 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300',
@@ -30,6 +32,8 @@ export function WorklistPanel({
   const [items, setItems] = useState<WorklistItem[] | null>(null);
   const [pending, setPending] = useState(0);
   const [showSigned, setShowSigned] = useState(false);
+  // Only the most urgent few by default; the rest one click away.
+  const [showAll, setShowAll] = useState(false);
 
   const load = useCallback(() => {
     api
@@ -75,7 +79,7 @@ export function WorklistPanel({
         <p className="text-sm text-slate-500">Nothing waiting. New studies appear here.</p>
       ) : (
         <ol className="divide-y divide-slate-100 text-sm dark:divide-slate-800">
-          {items.map((it) => (
+          {(showAll ? items : items.slice(0, PREVIEW)).map((it) => (
             <li key={it.scan_id}>
               <button
                 className={`w-full py-2 text-left ${selectedId === it.scan_id ? 'font-semibold' : ''}`}
@@ -107,6 +111,16 @@ export function WorklistPanel({
             </li>
           ))}
         </ol>
+      )}
+      {items && items.length > PREVIEW && (
+        <button
+          type="button"
+          className="mt-2 w-full rounded-md border border-slate-200 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+          onClick={() => setShowAll((v) => !v)}
+          aria-expanded={showAll}
+        >
+          {showAll ? 'Show less ▴' : `Show all ${items.length} ▾`}
+        </button>
       )}
     </div>
   );

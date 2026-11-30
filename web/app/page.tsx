@@ -34,6 +34,8 @@ export default function Page() {
   );
 }
 
+const RECENT_SCANS = 5;
+
 function Dashboard() {
   const me = useMe();
   const doctor = isClinician(me.role);
@@ -41,6 +43,10 @@ function Dashboard() {
   // Doctor: a patient opened from "My patients", shown when no scan is open.
   const [patientView, setPatientView] = useState<number | null>(null);
   const [scans, setScans] = useState<Scan[]>([]);
+  const [scanTotal, setScanTotal] = useState(0);
+  // The studies list shows only the latest few until asked, so the sidebar
+  // stays short; "Show all" loads the full history.
+  const [showAllScans, setShowAllScans] = useState(false);
   const [health, setHealth] = useState<Health | null>(null);
   const [offline, setOffline] = useState(false);
   // Bumped after anything that changes the worklist, stats or reminders.
@@ -62,9 +68,15 @@ function Dashboard() {
 
   const refresh = useCallback(() => {
     api
-      .scans(1, 15)
-      .then((page) => setScans(page.items))
-      .catch(() => setScans([]));
+      .scans(1, 100)
+      .then((page) => {
+        setScans(page.items);
+        setScanTotal(page.total);
+      })
+      .catch(() => {
+        setScans([]);
+        setScanTotal(0);
+      });
     setChanges((n) => n + 1);
     checkHealth();
   }, [checkHealth]);
@@ -153,6 +165,9 @@ function Dashboard() {
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-sm font-semibold">
                 {doctor ? 'Recent studies' : 'My studies'}
+                {scanTotal > 0 && (
+                  <span className="ml-1 font-normal text-slate-400">({scanTotal})</span>
+                )}
               </h2>
               <button className="text-xs text-slate-500 underline" onClick={refresh}>
                 Refresh
@@ -162,7 +177,7 @@ function Dashboard() {
               <p className="text-sm text-slate-500">No studies yet.</p>
             ) : (
               <ul className="divide-y divide-slate-100 text-sm dark:divide-slate-800">
-                {scans.map((s) => (
+                {(showAllScans ? scans : scans.slice(0, RECENT_SCANS)).map((s) => (
                   <li key={s.id} className="flex items-center justify-between gap-2 py-2">
                     <button
                       className="min-w-0 flex-1 text-left"
@@ -189,6 +204,18 @@ function Dashboard() {
                   </li>
                 ))}
               </ul>
+            )}
+            {scans.length > RECENT_SCANS && (
+              <button
+                type="button"
+                className="mt-2 w-full rounded-md border border-slate-200 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                onClick={() => setShowAllScans((v) => !v)}
+                aria-expanded={showAllScans}
+              >
+                {showAllScans
+                  ? 'Show less ▴'
+                  : `Show all ${scanTotal > scans.length ? `${scans.length} of ${scanTotal}` : scans.length} ▾`}
+              </button>
             )}
           </div>
 
