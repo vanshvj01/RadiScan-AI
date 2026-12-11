@@ -88,7 +88,7 @@ class RadiScanPredictor:
             "steps": cleaned.steps + ["enhanced contrast (CLAHE)"],
             # Quality is judged on the upload itself, before any clean-up hides
             # its problems; the clean-up notes reveal a photographed film.
-            "quality": assess_quality(raw, cleaned.steps),
+            "quality": assess_quality(raw, cleaned.steps, modality=meta.get("modality")),
         }
         return model_view, tensor, meta, display
 
@@ -163,7 +163,13 @@ class RadiScanPredictor:
                 "quality": quality,
             },
         )
-        if quality["status"] == "poor":
+        wrong_kind = next(
+            (i for i in quality["issues"] if i["code"] == "not_a_radiograph"), None
+        )
+        if wrong_kind is not None:
+            # Accepted as input, but nothing on this report applies to it.
+            report.recommendations.insert(0, wrong_kind["message"])
+        elif quality["status"] == "poor":
             # Above every clinical recommendation: nothing else on the report
             # should be acted on until the film is repeated.
             report.recommendations.insert(

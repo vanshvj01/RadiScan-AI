@@ -26,6 +26,7 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from radiscan.data.loader import is_dicom_bytes
 from services.api.core.access import can_view_patient, can_view_scan, viewable_scan, visible_scans
 from services.api.core.clinical import finding_rows, is_deferred
 from services.api.core.security import current_user
@@ -117,11 +118,18 @@ async def upload(
     user: User = Depends(current_user),
 ) -> ScanAccepted:
     patient_id = _resolve_patient(db, user, patient_username)
+    # DICOM files exported from scanners and patient CDs usually have no
+    # extension (e.g. "71565376"), so the file's own content decides: a DICOM
+    # Part 10 file carries "DICM" right after its 128-byte preamble.
+    first = await file.read(1024 * 1024)
     ext = Path(file.filename or "").suffix.lower()
+    if ext not in settings.allowed_extensions and is_dicom_bytes(first):
+        ext = ".dcm"
     if ext not in settings.allowed_extensions:
         raise HTTPException(
             status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            f"Unsupported file type {ext!r}. Allowed: {sorted(settings.allowed_extensions)}",
+            f"Unsupported file type {ext or '(no extension)'!r}. Allowed: "
+            f"{sorted(settings.allowed_extensions)}, or any DICOM file.",
         )
 
     scan_uuid = str(uuidlib.uuid4())
@@ -131,7 +139,8 @@ async def upload(
     size = 0
     limit = settings.max_upload_mb * 1024 * 1024
     with dest.open("wb") as out:
-        while chunk := await file.read(1024 * 1024):
+        chunk = first
+        while chunk:
             size += len(chunk)
             if size > limit:
                 out.close()
@@ -141,6 +150,7 @@ async def upload(
                     f"File exceeds {settings.max_upload_mb} MB",
                 )
             out.write(chunk)
+            chunk = await file.read(1024 * 1024)
 
     scan = Scan(
         uuid=scan_uuid,

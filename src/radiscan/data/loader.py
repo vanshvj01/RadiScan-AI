@@ -15,6 +15,15 @@ log = logging.getLogger(__name__)
 SUPPORTED_EXTS = {".dcm", ".dicom", ".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}
 
 
+def is_dicom_bytes(head: bytes) -> bool:
+    """True for a DICOM Part 10 file: "DICM" right after the 128-byte preamble.
+
+    Scanners and patient CDs usually write DICOM files with no extension
+    (e.g. ``DICOM/20260511/10380000/71565376``), so the content decides.
+    """
+    return len(head) >= 132 and head[128:132] == b"DICM"
+
+
 class ImageLoadError(RuntimeError):
     """Raised when an image cannot be decoded. Never silently substituted."""
 
@@ -31,7 +40,7 @@ def load_image(
     """
     if isinstance(source, bytes):
         name = filename or ""
-        if name.lower().endswith((".dcm", ".dicom")) or source[128:132] == b"DICM":
+        if name.lower().endswith((".dcm", ".dicom")) or is_dicom_bytes(source):
             return _load_dicom_bytes(source)
         return _decode_buffer(source), {"source": "bytes", "format": Path(name).suffix}
 
@@ -40,6 +49,9 @@ def load_image(
         raise ImageLoadError(f"Image not found: {path}")
     ext = path.suffix.lower()
     if ext not in SUPPORTED_EXTS:
+        with path.open("rb") as fh:
+            if is_dicom_bytes(fh.read(132)):
+                return _load_dicom_bytes(path.read_bytes(), str(path))
         raise ImageLoadError(f"Unsupported format {ext!r}. Supported: {sorted(SUPPORTED_EXTS)}")
 
     if ext in (".dcm", ".dicom"):

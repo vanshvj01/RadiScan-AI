@@ -47,16 +47,32 @@ def _issue(code: str, level: str, message: str) -> dict[str, str]:
     return {"code": code, "level": level, "message": message}
 
 
+# DICOM modalities that are plain radiographs. Anything else (MR, CT, US, ...)
+# is still analysed, but flagged: the model only ever saw chest X-rays.
+RADIOGRAPH_MODALITIES = {"CR", "DX", "DR", "RG", "OT", ""}
+MODALITY_NAMES = {
+    "MR": "an MRI scan",
+    "CT": "a CT scan",
+    "US": "an ultrasound image",
+    "NM": "a nuclear medicine image",
+    "PT": "a PET scan",
+    "MG": "a mammogram",
+    "XA": "an angiogram",
+}
+
+
 def assess_quality(
     image: np.ndarray,
     preprocessing_steps: list[str] | None = None,
     model_confidence: np.ndarray | None = None,
+    modality: str | None = None,
 ) -> dict[str, Any]:
     """Return ``{"status", "issues", "metrics", "recommendation"}``.
 
     ``image`` is the upload as loaded (uint8, grey or RGB). ``preprocessing_steps``
     are the clean-up stage's notes, used to detect a photographed film.
     ``model_confidence`` is the confidence head's per-finding output, if any.
+    ``modality`` is the DICOM Modality tag, when the upload is DICOM.
     """
     gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
     if gray.dtype != np.uint8:
@@ -75,6 +91,18 @@ def assess_quality(
     sharpness = float(cv2.Laplacian(work, cv2.CV_64F).var())
 
     issues: list[dict[str, str]] = []
+
+    mod = (modality or "").strip().upper()
+    if mod not in RADIOGRAPH_MODALITIES:
+        what = MODALITY_NAMES.get(mod, f"a {mod} image")
+        issues.append(
+            _issue(
+                "not_a_radiograph",
+                POOR,
+                f"This file is {what}, not a chest X-ray. The model was trained only on "
+                "chest X-rays, so its findings do not apply to this image.",
+            )
+        )
 
     if min_side < MIN_SIDE_POOR:
         issues.append(_issue("low_resolution", POOR, f"Very low resolution ({w}x{h} px)."))
@@ -128,11 +156,17 @@ def assess_quality(
         FAIR: "Image quality is acceptable but limited; interpret with caution.",
         POOR: "Image quality is poor. Repeat the radiograph before relying on this analysis.",
     }[status]
+    if any(i["code"] == "not_a_radiograph" for i in issues):
+        recommendation = (
+            "This is not a chest X-ray. Do not rely on these findings; upload a frontal "
+            "chest radiograph for analysis."
+        )
 
     return {
         "status": status,
         "issues": issues,
         "recommendation": recommendation,
+        "modality": mod or None,
         "metrics": {
             "width": int(w),
             "height": int(h),

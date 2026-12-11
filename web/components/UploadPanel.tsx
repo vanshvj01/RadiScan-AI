@@ -39,7 +39,8 @@ export function UploadPanel({ onResult }: { onResult: (r: PredictionResult) => v
     setFile(f);
     if (preview) URL.revokeObjectURL(preview);
     // DICOM cannot be previewed by the browser; only bitmap formats get a thumb.
-    setPreview(f && !/\.(dcm|dicom)$/i.test(f.name) ? URL.createObjectURL(f) : null);
+    // Scanner and CD exports are often DICOM with no extension at all.
+    setPreview(f && /\.(png|jpe?g)$/i.test(f.name) ? URL.createObjectURL(f) : null);
   }
 
   async function submit() {
@@ -96,14 +97,13 @@ export function UploadPanel({ onResult }: { onResult: (r: PredictionResult) => v
           <p className="text-sm text-slate-500">
             Drop a chest radiograph here, or click to browse
             <br />
-            <span className="text-xs">DICOM, PNG or JPEG · up to 50 MB</span>
+            <span className="text-xs">DICOM (with or without .dcm), PNG or JPEG · up to 50 MB</span>
           </p>
         )}
         {file && <p className="mt-2 text-xs text-slate-500">{file.name}</p>}
         <input
           ref={inputRef}
           type="file"
-          accept=".dcm,.dicom,.png,.jpg,.jpeg"
           className="hidden"
           onChange={(e) => choose(e.target.files?.[0] ?? null)}
         />
